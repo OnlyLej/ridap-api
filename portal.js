@@ -13,6 +13,7 @@ export const reply = (success, message, data = {}) =>
 const MAX_LOGS = 3000;
 let publicCache = { at: 0, n: 0 }; // per Worker instance
 
+
 // scheme 1: PBKDF2 (kept low for the 10 ms CPU limit) plus a secret pepper
 export async function strongHash(env, password, salt) {
   const base = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveBits']);
