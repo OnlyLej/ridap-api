@@ -1,11 +1,12 @@
 // Tech admin at /admin: settings, devices and portal admin users.
 import { strongHash } from './portal.js';
+import { setupMessenger, checkMessenger } from './bot.js';
 const enc = new TextEncoder();
 const hex = buf => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
 const sha = async s => hex(await crypto.subtle.digest('SHA-256', enc.encode(s)));
 const now = () => Math.floor(Date.now() / 1000);
 const reply = (success, message, data = {}, init) => Response.json({ success, message, ...data }, init);
-const SETTINGS = { ALERTS_ENABLED: 'true', MAX_PENDING: '3', MAX_APPROVED: '5' };
+const SETTINGS = { ALERTS_ENABLED: 'false', MAX_PENDING: '2', MAX_APPROVED: '5' };
 
 async function sign(env, text) {
   const key = await crypto.subtle.importKey('raw', enc.encode('session:' + env.ADMIN_PASSWORD), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
@@ -129,6 +130,8 @@ async function api(env, db, body) {
       ], 'write');
       return r.rowsAffected ? reply(true, 'Admin removed') : reply(false, 'Admin not found');
     }
+    case 'botSetup': return reply(true, 'Messenger setup finished', { result: await setupMessenger(env) });
+    case 'botCheck': return reply(true, 'Check finished', { result: await checkMessenger(env) });
     default: return reply(false, 'Invalid action');
   }
 }
@@ -174,6 +177,8 @@ code{display:block;word-break:break-all;background:#1a1e28;padding:10px;border-r
     <label>Max pending requests per parent</label><input id="MAX_PENDING" type="number" min="1" max="20">
     <label>Max approved children per parent</label><input id="MAX_APPROVED" type="number" min="1" max="20">
     <button id="save">Save settings</button>
+    <button id="botCheck">Check Messenger</button><button id="botSetup">Set up Messenger</button>
+    <pre id="botResult" style="white-space:pre-wrap;word-break:break-all;font-size:11px"></pre>
   </section>
   <button id="logout">Sign out</button>
 </div>
@@ -234,6 +239,12 @@ $('saveAdmin').onclick = async () => {
     $('aUser').value = $('aName').value = $('aPass').value = '';
   }
 };
+async function bot(op) {
+  const out = await call('api', { op });
+  $('botResult').textContent = out.result ? JSON.stringify(out.result, null, 1) : '';
+}
+$('botCheck').onclick = () => bot('botCheck');
+$('botSetup').onclick = () => { if (confirm('Change the menu and templates on your Facebook Page?')) bot('botSetup'); };
 $('hideKey').onclick = hideKey;
 $('logout').onclick = async () => { await call('logout'); show(false); };
 load();
