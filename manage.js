@@ -1,5 +1,6 @@
 // Portal management: parent requests, students, manual attendance, users, data deletion.
 import { reply, strongHash, today } from './portal.js';
+import { queueAlert, sendApproved } from './bot.js';
 
 const OFFSET = 8 * 3600;
 const PENDING_SECONDS = 604800;
@@ -35,15 +36,6 @@ async function parentLinks(db, user) {
   })) });
 }
 
-// Optional: tells the parent through the current Messenger bot
-async function tellBot(env, body) {
-  if (!env.BOT_URL || !env.BOT_SECRET) return;
-  try {
-    await fetch(env.BOT_URL.replace(/\/+$/, '') + '/notify', { method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Bot-Secret': env.BOT_SECRET }, body: JSON.stringify(body) });
-  } catch (e) { console.log('notify failed: ' + e.message); }
-}
-
 async function reviewLink(env, db, user, data) {
   if (user.role === 'parent') return denied();
   const decision = data.decision;
@@ -66,7 +58,7 @@ async function reviewLink(env, db, user, data) {
   }
   await db.execute({ sql: 'UPDATE parent_links SET status = ?, reviewed_at = ?, reviewed_by = ? WHERE id = ?',
     args: [decision, now(), user.username, link.id] });
-  if (decision === 'approved') await tellBot(env, { approved: [{ psid: link.psid, name: link.name, lang: link.lang || 'en' }] });
+  if (decision === 'approved') await sendApproved(env, link.psid, link.name, link.lang);
   return reply(true, 'Updated');
 }
 
@@ -150,6 +142,7 @@ async function markManual(env, db, user, data) {
       stmts.push({ sql: `INSERT INTO daily(day, class_id, present) VALUES (?, ?, 1)
         ON CONFLICT(day, class_id) DO UPDATE SET present = present + 1`, args: [dayKey(ts), s.class_id] });
     }
+    stmts.push(queueAlert(no, flag, ts));
     stmts.push({ sql: 'INSERT OR IGNORE INTO logs(student_id, ts, status, class_id, source) VALUES (?, ?, ?, ?, ?)',
       args: [s.id, ts, flag, s.class_id, -user.id] });
     stmts.push({ sql: 'UPDATE students SET last_status = ?, last_ts = ? WHERE id = ? AND last_ts < ?', args: [flag, ts, s.id, ts] });
