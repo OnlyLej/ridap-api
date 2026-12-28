@@ -24,3 +24,7 @@ binding = "AI"
 
 [triggers]
 crons = ["* * * * *"]
+
+[vars]
+PAGE_ID = "1482486111619346"
+TEMPLATE_NAME = "attendance_alert"
