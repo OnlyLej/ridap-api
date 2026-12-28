@@ -3,11 +3,14 @@ import { createClient } from '@libsql/client/web';
 import { admin } from './admin.js';
 import { login, logout, read, session } from './portal.js';
 import { writes } from './manage.js';
+import { verify, webhook, queueAlert, flushOutbox } from './bot.js';
 
 const OFFSET = 8 * 3600; // Asia/Manila
 const dayStart = ts => Math.floor((ts + OFFSET) / 86400) * 86400 - OFFSET;
 const dayKey = ts => Number(new Date((ts + OFFSET) * 1000).toISOString().slice(0, 10).replaceAll('-', ''));
 const reply = (success, message, data = {}) => Response.json({ success, message, ...data });
+const connect = env => createClient({ url: env.TURSO_DATABASE_URL, authToken: env.TURSO_AUTH_TOKEN });
+const alertsLater = (env, db, ctx) => ctx?.waitUntil(flushOutbox({ ...env, db }).catch(e => console.error('alerts', e.message)));
 const clean = (v, max) => String(v ?? '').trim().slice(0, max);
 
 async function device(db, apiKey) {
@@ -36,6 +39,7 @@ async function whitelist(db) {
 }
 
 async function batchMark(db, dev, logs) {
+  // queueAlert goes first: it skips taps that are already saved
   if (!Array.isArray(logs) || !logs.length) return reply(false, 'No logs provided');
   if (logs.length > 100) return reply(false, 'Batch too large');
   const stmts = [], inserts = [];
@@ -50,6 +54,8 @@ async function batchMark(db, dev, logs) {
     // Keep taps from students no longer on the roster, as inactive
     stmts.push({ sql: `INSERT OR IGNORE INTO students(student_no, name, active, updated_at) VALUES (?, ?, 0, ?)`,
       args: [no, clean(log.name, 128) || no, ts] });
+
+    stmts.push(queueAlert(no, status, ts));
 
     // First IN of the day counts as present (must run before the log insert)
     if (status === 1) stmts.push({
@@ -80,9 +86,19 @@ async function batchMark(db, dev, logs) {
 }
 
 export default {
-  async fetch(request, env) {
+  // Retries alerts that were not sent right away
+  async scheduled(event, env, ctx) {
+    alertsLater(env, connect(env), ctx);
+  },
+
+  async fetch(request, env, ctx) {
     try {
       const url = new URL(request.url);
+      // Meta calls these. No IP limit: the signature is checked instead.
+      if (url.pathname === '/webhook') {
+        return request.method === 'GET' ? verify(url, env) : await webhook(request, { ...env, db: connect(env) }, ctx);
+      }
+      if (url.pathname === '/status') return Response.json({ status: 'ok' }, { headers: { 'Cache-Control': 'no-store' } });
       // Portal traffic all comes from Vercel, so trust the visitor IP it forwards
       const proxied = !!env.PROXY_SECRET && request.headers.get('X-Proxy-Secret') === env.PROXY_SECRET;
       const ip = (proxied && request.headers.get('X-Client-IP')) || request.headers.get('CF-Connecting-IP') || 'local';
@@ -93,7 +109,7 @@ export default {
       if (Number(request.headers.get('Content-Length')) > 65536) {
         return Response.json({ success: false, message: 'Request too large' }, { status: 413 });
       }
-      const db = createClient({ url: env.TURSO_DATABASE_URL, authToken: env.TURSO_AUTH_TOKEN });
+      const db = connect(env);
 
       if (url.pathname === '/admin' || url.pathname.startsWith('/admin/')) return await admin(request, env, db);
 
@@ -112,12 +128,16 @@ export default {
         if (Object.hasOwn(writes, data.action)) {
           const user = await session(db, data.sessionToken);
           if (!user) return reply(false, 'Session expired or invalid');
-          return await writes[data.action](env, db, user, data);
+          const res = await writes[data.action](env, db, user, data);
+          if (data.action === 'portalMarkAttendance') alertsLater(env, db, ctx);
+          return res;
         }
         if (data.action !== 'batchMarkAttendance') return reply(false, 'Invalid action');
         const dev = await device(db, data.apiKey);
         if (!dev) return reply(false, 'Unauthorized device');
-        return await batchMark(db, dev, data.logs);
+        const res = await batchMark(db, dev, data.logs);
+        alertsLater(env, db, ctx);
+        return res;
       }
 
       return reply(false, 'Method not allowed');
