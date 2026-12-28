@@ -1,0 +1,15 @@
+name = "ridap-api"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+[observability]
+enabled = false
+
+# 120 requests per minute per IP
+[[ratelimits]]
+name = "LIMITER"
+namespace_id = "1001"
+
+  [ratelimits.simple]
+  limit = 120
+  period = 60
