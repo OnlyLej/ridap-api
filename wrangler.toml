@@ -1,6 +1,10 @@
 name = "ridap-api"
 main = "worker.js"
 compatibility_date = "2026-12-01"
+keep_vars = true   # keep variables set in the dashboard
+
+[observability]
+enabled = true
 
 [observability.logs]
 enabled = true
@@ -14,3 +18,9 @@ namespace_id = "1001"
   [ratelimits.simple]
   limit = 120
   period = 60
+
+[ai]
+binding = "AI"
+
+[triggers]
+crons = ["* * * * *"]
