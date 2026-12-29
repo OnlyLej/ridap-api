@@ -23,7 +23,7 @@ namespace_id = "1001"
 binding = "AI"
 
 [triggers]
-crons = ["* * * * *"]
+crons = ["*/15 21-23,0-11 * * *"]
 
 [vars]
 PAGE_ID = "1482486111619346"
